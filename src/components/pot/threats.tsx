@@ -3,6 +3,7 @@ import { Btn, Empty, Field, Panel, Tag, toneFor } from "@/components/pot/ui";
 import { usePot } from "@/lib/pot/store";
 import {
   aggregate,
+  dispositionOf,
   fmt,
   nodeById,
   serviceName,
@@ -88,6 +89,7 @@ export function AttacksView() {
   const [stage, setStage] = useState<AttackStage | "all">("all");
   const [nodeId, setNodeId] = useState("all");
   const [aggOn, setAggOn] = useState(true);
+  const [hideIgnored, setHideIgnored] = useState(false);
   const groups = useMemo(() => aggregate(state.attacks), [state.attacks]);
   const source = aggOn
     ? groups
@@ -98,6 +100,7 @@ export function AttacksView() {
   const filtered = source.filter((g) => {
     if (stage !== "all" && g.stage !== stage) return false;
     if (nodeId !== "all" && g.nodeId !== nodeId) return false;
+    if (hideIgnored && dispositionOf(state.dispositions, g.srcIp)?.mode === "ignore") return false;
     if (!q.trim()) return true;
     const blob = `${g.srcIp} ${g.geo} ${g.summary} ${g.account?.user ?? ""} ${g.detail}`.toLowerCase();
     return blob.includes(q.trim().toLowerCase());
@@ -134,7 +137,8 @@ export function AttacksView() {
               </option>
             ))}
           </select>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <Btn onClick={() => setHideIgnored((v) => !v)}>{hideIgnored ? "显示忽略" : "隐藏忽略"}</Btn>
             <Btn onClick={() => setAggOn((v) => !v)}>{aggOn ? "看明细" : "看聚合"}</Btn>
             <Btn onClick={exportJson}>导出</Btn>
           </div>
@@ -164,6 +168,12 @@ export function AttacksView() {
                 >
                   <span>
                     <span className="font-mono text-sm">{g.srcIp}</span>
+                    {dispositionOf(state.dispositions, g.srcIp)?.mode === "watch" ? (
+                      <span className="ml-2 text-xs text-warn">关注</span>
+                    ) : null}
+                    {dispositionOf(state.dispositions, g.srcIp)?.mode === "ignore" ? (
+                      <span className="ml-2 text-xs text-muted">忽略</span>
+                    ) : null}
                     {g.marked ? <span className="ml-2 text-xs text-warn">已标记</span> : null}
                     <span className="mt-0.5 block text-xs text-muted">{g.geo}</span>
                     <span className="mt-0.5 block truncate text-xs">{g.summary}</span>
@@ -250,7 +260,7 @@ export function FallView() {
 }
 
 export function SourcesView() {
-  const { state } = usePot();
+  const { state, dispatch } = usePot();
   const map = new Map<string, Attack[]>();
   for (const a of state.attacks) {
     map.set(a.srcIp, [...(map.get(a.srcIp) ?? []), a]);
@@ -270,16 +280,21 @@ export function SourcesView() {
         tags,
         services,
         net: subnetOf(ip),
+        mode: dispositionOf(state.dispositions, ip)?.mode,
       };
     })
     .sort((a, b) => b.last - a.last);
   return (
-    <Panel title="攻击来源">
+    <Panel title="攻击来源" extra={<span className="text-xs text-muted">忽略后仍记日志，只是不再告警</span>}>
       <ul className="divide-y divide-line">
         {rows.map((row) => (
           <li key={row.ip} className="py-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-mono text-sm">{row.ip}</span>
+              <span className="font-mono text-sm">
+                {row.ip}
+                {row.mode === "watch" ? <span className="ml-2 text-xs text-warn">关注</span> : null}
+                {row.mode === "ignore" ? <span className="ml-2 text-xs text-muted">忽略</span> : null}
+              </span>
               <span className="text-sm tabular-nums">{row.n} 次</span>
             </div>
             <p className="mt-1 text-sm text-muted">
@@ -296,6 +311,13 @@ export function SourcesView() {
             <p className="mt-2 font-mono text-xs text-muted">
               {fmt(row.first)} → {fmt(row.last)}
             </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Btn onClick={() => dispatch({ type: "set-disposition", ip: row.ip, mode: "watch" })}>关注</Btn>
+              <Btn onClick={() => dispatch({ type: "set-disposition", ip: row.ip, mode: "ignore" })}>忽略</Btn>
+              {row.mode ? (
+                <Btn onClick={() => dispatch({ type: "set-disposition", ip: row.ip, mode: "clear" })}>取消处置</Btn>
+              ) : null}
+            </div>
           </li>
         ))}
       </ul>

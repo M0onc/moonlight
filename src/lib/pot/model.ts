@@ -93,6 +93,8 @@ export type AlertHit = {
 
 export type WatchWord = { id: string; word: string };
 
+export type Disposition = { ip: string; mode: "watch" | "ignore"; note: string };
+
 export type ViewId =
   | "home"
   | "screen"
@@ -106,7 +108,9 @@ export type ViewId =
   | "templates"
   | "services"
   | "baits"
-  | "alerts";
+  | "alerts"
+  | "report"
+  | "manual";
 
 export type Persisted = {
   nodes: NodeRec[];
@@ -116,6 +120,7 @@ export type Persisted = {
   rules: AlertRule[];
   hits: AlertHit[];
   words: WatchWord[];
+  dispositions: Disposition[];
   live: boolean;
   view: ViewId;
 };
@@ -203,6 +208,7 @@ export function seedPersisted(): Persisted {
   return {
     live: true,
     view: "home",
+    dispositions: [],
     words: [
       { id: "w1", word: "zhangwei" },
       { id: "w2", word: "finance" },
@@ -914,9 +920,88 @@ export const VIEW_LABEL: Record<ViewId, string> = {
   services: "服务管理",
   baits: "蜜饵",
   alerts: "告警",
+  report: "运营日报",
+  manual: "操作手册",
 };
 
 export function validIp(ip: string) {
   if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(ip)) return false;
   return ip.split(".").every((part) => Number(part) <= 255);
+}
+
+export function dispositionOf(list: Disposition[], ip: string) {
+  return list.find((item) => item.ip === ip);
+}
+
+export function buildReport(state: Persisted): string {
+  const now = Date.now();
+  const sum = state.attacks.reduce((total, row) => total + row.count, 0);
+  const ips = new Set(state.attacks.map((row) => row.srcIp));
+  const byIp = new Map<string, { n: number; geo: string }>();
+  for (const row of state.attacks) {
+    const prev = byIp.get(row.srcIp) ?? { n: 0, geo: row.geo };
+    prev.n += row.count;
+    byIp.set(row.srcIp, prev);
+  }
+  const top = [...byIp.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 8);
+  const severe = state.attacks
+    .filter((row) => row.stage === "high-login" || row.stage === "compromise")
+    .slice()
+    .sort((a, b) => b.ts - a.ts)
+    .slice(0, 8);
+  const lines = [
+    "# Moonlight 运营日报",
+    "",
+    `生成时间 ${fmt(now)}（东八区）`,
+    "",
+    "本日报汇总的是浏览器演练台里的记录，不是现网抓包。",
+    "",
+    "## 概况",
+    "",
+    `- 攻击次数 ${sum}`,
+    `- 来源 IP ${ips.size}`,
+    `- 扫描 ${state.scans.length}`,
+    `- 告警 ${state.hits.length}`,
+    `- 在线节点 ${state.nodes.filter((node) => node.online).length}/${state.nodes.length}`,
+    "",
+    "## 节点",
+    "",
+  ];
+  for (const node of state.nodes) {
+    const on = node.services.filter((slot) => slot.enabled);
+    lines.push(
+      `- ${node.name} ${node.online ? "在线" : "离线"} ${node.ip} ${node.zone}：${on.map((slot) => `${serviceName(slot.kind)}:${slot.port}`).join("、") || "无开启服务"}`,
+    );
+  }
+  lines.push("", "## 来源前几名", "");
+  if (top.length === 0) lines.push("- 暂无");
+  for (const [ip, info] of top) {
+    const mark = dispositionOf(state.dispositions, ip);
+    lines.push(`- ${ip} ${info.geo} ${info.n} 次${mark ? `（${mark.mode === "watch" ? "关注" : "忽略"}）` : ""}`);
+  }
+  lines.push("", "## 高危与失陷", "");
+  if (severe.length === 0) lines.push("- 暂无");
+  for (const row of severe) {
+    const who = row.account ? ` 账号 ${row.account.user}` : "";
+    lines.push(`- ${fmt(row.ts)} ${row.srcIp} ${serviceName(row.service)} ${row.summary}${who}`);
+  }
+  lines.push("", "## 蜜饵", "");
+  for (const bait of state.baits) {
+    lines.push(
+      bait.opened
+        ? `- ${bait.name} 已打开，来源 ${bait.opener ?? "未知"}，主机 ${bait.host}`
+        : `- ${bait.name} 未打开，投放在 ${bait.host}`,
+    );
+  }
+  lines.push("", "## 最近告警", "");
+  const hits = state.hits.slice().sort((a, b) => b.ts - a.ts).slice(0, 8);
+  if (hits.length === 0) lines.push("- 暂无");
+  for (const hit of hits) lines.push(`- ${fmt(hit.ts)} ${hit.text}`);
+  lines.push("", "## 处置", "");
+  if (state.dispositions.length === 0) lines.push("- 还没有关注或忽略的来源");
+  for (const item of state.dispositions) {
+    lines.push(`- ${item.ip} ${item.mode === "watch" ? "关注" : "忽略"}${item.note ? ` ${item.note}` : ""}`);
+  }
+  lines.push("");
+  return lines.join("\n");
 }

@@ -1,8 +1,10 @@
 import { useState } from "react";
 import {
   Bell,
+  BookOpen,
   Boxes,
   Bug,
+  ClipboardList,
   FileWarning,
   Globe,
   KeyRound,
@@ -18,6 +20,7 @@ import {
 } from "lucide-react";
 import { AlertsView, BaitsView, NodesView, ServicesView, TemplatesView } from "@/components/pot/env";
 import { HomeView, ScreenView } from "@/components/pot/home";
+import { ManualView, ReportView } from "@/components/pot/ops";
 import { AccountsView, AttacksView, FallView, SamplesView, ScansView, SourcesView } from "@/components/pot/threats";
 import { Btn } from "@/components/pot/ui";
 import { PotProvider, usePot } from "@/lib/pot/store";
@@ -59,7 +62,11 @@ const NAV: { group: string; items: { id: ViewId; label: string; icon: typeof Lis
   },
   {
     group: "平台",
-    items: [{ id: "alerts", label: "告警", icon: Bell }],
+    items: [
+      { id: "alerts", label: "告警", icon: Bell },
+      { id: "report", label: "运营日报", icon: ClipboardList },
+      { id: "manual", label: "操作手册", icon: BookOpen },
+    ],
   },
 ];
 
@@ -121,6 +128,8 @@ function Main() {
   if (state.view === "services") return <ServicesView />;
   if (state.view === "baits") return <BaitsView />;
   if (state.view === "alerts") return <AlertsView />;
+  if (state.view === "report") return <ReportView />;
+  if (state.view === "manual") return <ManualView />;
   return <HomeView />;
 }
 

@@ -5,9 +5,11 @@ import {
   nextSynthetic,
   repairNode,
   seedPersisted,
+  uid,
   type AlertHit,
   type Attack,
   type Bait,
+  type Disposition,
   type NodeRec,
   type Persisted,
   type Scan,
@@ -39,6 +41,9 @@ type Action =
   | { type: "toggle-rule"; id: string }
   | { type: "add-word"; word: WatchWord }
   | { type: "remove-word"; id: string }
+  | { type: "set-disposition"; ip: string; mode: Disposition["mode"] | "clear"; note?: string }
+  | { type: "set-port"; nodeId: string; kind: ServiceKind; port: number }
+  | { type: "test-alert" }
   | { type: "reset" };
 
 function cap<T>(list: T[], max: number) {
@@ -102,14 +107,17 @@ function reducer(state: State, action: Action): State {
       let attacks = state.attacks;
       let scans = state.scans;
       let hits = state.hits;
+      const ignored = new Set(state.dispositions.filter((item) => item.mode === "ignore").map((item) => item.ip));
       if (action.attack) {
         attacks = cap([...attacks, action.attack], 220);
-        hits = cap([...hits, ...alertsFor(state.rules, state.words, action.attack, action.attack.ts)], 60);
+        if (!ignored.has(action.attack.srcIp)) {
+          hits = cap([...hits, ...alertsFor(state.rules, state.words, action.attack, action.attack.ts)], 60);
+        }
       }
       if (action.scan) {
         const scan = action.scan;
         scans = cap([...scans, scan], 120);
-        if (burstReady(scans, scan)) {
+        if (!ignored.has(scan.srcIp) && burstReady(scans, scan)) {
           const rule = state.rules.find((r) => r.enabled && r.trigger === "scan-burst");
           if (rule) {
             const hit: AlertHit = {
@@ -132,10 +140,10 @@ function reducer(state: State, action: Action): State {
     case "add-bait":
       return { ...state, baits: [action.bait, ...state.baits] };
     case "open-bait": {
-      const hits = cap(
-        [...state.hits, ...alertsFor(state.rules, state.words, action.attack, action.attack.ts)],
-        60,
-      );
+      const ignored = state.dispositions.some((item) => item.mode === "ignore" && item.ip === action.opener);
+      const hits = ignored
+        ? state.hits
+        : cap([...state.hits, ...alertsFor(state.rules, state.words, action.attack, action.attack.ts)], 60);
       return {
         ...state,
         baits: state.baits.map((b) =>
@@ -143,7 +151,7 @@ function reducer(state: State, action: Action): State {
         ),
         attacks: cap([...state.attacks, action.attack], 220),
         hits,
-        notice: "蜜饵回连已记入失陷感知",
+        notice: ignored ? "蜜饵已打开。来源在忽略名单，未发告警" : "蜜饵回连已记入失陷感知",
       };
     }
     case "toggle-rule":
@@ -155,6 +163,42 @@ function reducer(state: State, action: Action): State {
       return { ...state, words: [...state.words, action.word] };
     case "remove-word":
       return { ...state, words: state.words.filter((w) => w.id !== action.id) };
+    case "set-disposition": {
+      const rest = state.dispositions.filter((item) => item.ip !== action.ip);
+      if (action.mode === "clear") return { ...state, dispositions: rest, notice: `已取消 ${action.ip} 的处置` };
+      const label = action.mode === "watch" ? "关注" : "忽略";
+      return {
+        ...state,
+        dispositions: [...rest, { ip: action.ip, mode: action.mode, note: action.note ?? "" }],
+        notice: action.mode === "ignore" ? `${action.ip} 已忽略，仍记日志但不告警` : `${action.ip} 已${label}`,
+      };
+    }
+    case "set-port":
+      return {
+        ...state,
+        nodes: state.nodes.map((n) =>
+          n.id !== action.nodeId
+            ? n
+            : {
+                ...n,
+                services: n.services.map((slot) =>
+                  slot.kind === action.kind ? { ...slot, port: action.port } : slot,
+                ),
+              },
+        ),
+        notice: "端口已更新",
+      };
+    case "test-alert": {
+      const rule = state.rules.find((item) => item.enabled) ?? state.rules[0];
+      if (!rule) return { ...state, notice: "没有可试发的策略" };
+      const hit: AlertHit = {
+        id: uid("h"),
+        ts: Date.now(),
+        ruleId: rule.id,
+        text: "试发：告警只写入本台记录，没有外发。",
+      };
+      return { ...state, hits: cap([...state.hits, hit], 60), notice: "试发已写入告警记录" };
+    }
     case "reset":
       return { ...seedPersisted(), notice: "已恢复初始演练数据", selectedId: null };
     default:
@@ -181,6 +225,7 @@ function loadPersisted(): Persisted | null {
       rules: Array.isArray(data.state.rules) ? data.state.rules : base.rules,
       hits: Array.isArray(data.state.hits) ? data.state.hits : base.hits,
       words: Array.isArray(data.state.words) ? data.state.words : base.words,
+      dispositions: Array.isArray(data.state.dispositions) ? data.state.dispositions : [],
     };
   } catch {
     return null;
@@ -213,6 +258,7 @@ export function PotProvider({ children }: { children: ReactNode }) {
       rules: state.rules,
       hits: state.hits,
       words: state.words,
+      dispositions: state.dispositions,
       live: state.live,
       view: state.view,
     };

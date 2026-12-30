@@ -117,19 +117,36 @@ export function NodesView() {
                 </p>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {n.services.map((s) => (
-                    <button
-                      key={s.kind}
-                      type="button"
-                      aria-pressed={s.enabled}
-                      className="flex h-11 items-center justify-between rounded-md border border-line px-3 text-left text-sm"
-                      onClick={() => dispatch({ type: "toggle-service", nodeId: n.id, kind: s.kind })}
-                    >
-                      <span>
-                        {serviceName(s.kind)}
-                        <span className="ml-2 font-mono text-xs text-muted">{s.port}</span>
-                      </span>
-                      <span className={s.enabled ? "text-ok" : "text-muted"}>{s.enabled ? "开启" : "关闭"}</span>
-                    </button>
+                    <div key={s.kind} className="flex items-center gap-2 rounded-md border border-line px-3">
+                      <button
+                        type="button"
+                        aria-pressed={s.enabled}
+                        className="flex h-11 min-w-0 flex-1 items-center justify-between text-left text-sm"
+                        onClick={() => dispatch({ type: "toggle-service", nodeId: n.id, kind: s.kind })}
+                      >
+                        <span>{serviceName(s.kind)}</span>
+                        <span className={s.enabled ? "text-ok" : "text-muted"}>{s.enabled ? "开启" : "关闭"}</span>
+                      </button>
+                      <label className="flex items-center gap-1 text-xs text-muted">
+                        端口
+                        <input
+                          key={`${s.kind}-${s.port}`}
+                          defaultValue={s.port}
+                          inputMode="numeric"
+                          aria-label={`${serviceName(s.kind)} 端口`}
+                          className="h-9 w-16 rounded-md border border-line bg-surface px-2 font-mono text-sm text-ink"
+                          onBlur={(e) => {
+                            const port = Number(e.target.value);
+                            if (!Number.isInteger(port) || port < 1 || port > 65535) {
+                              e.target.value = String(s.port);
+                              dispatch({ type: "notice", notice: "端口需在 1 到 65535" });
+                              return;
+                            }
+                            if (port !== s.port) dispatch({ type: "set-port", nodeId: n.id, kind: s.kind, port });
+                          }}
+                        />
+                      </label>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -343,7 +360,15 @@ export function AlertsView() {
           ))}
         </ul>
       </Panel>
-      <Panel title="告警记录" extra={<Btn onClick={() => dispatch({ type: "reset" })}>恢复初始数据</Btn>}>
+      <Panel
+        title="告警记录"
+        extra={
+          <div className="flex flex-wrap gap-2">
+            <Btn onClick={() => dispatch({ type: "test-alert" })}>试发一条</Btn>
+            <Btn onClick={() => dispatch({ type: "reset" })}>恢复初始数据</Btn>
+          </div>
+        }
+      >
         {hits.length === 0 ? (
           <Empty text="暂无告警" />
         ) : (
